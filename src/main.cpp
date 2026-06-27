@@ -41,6 +41,56 @@ const unsigned int infoID = 0x03BA;       // Can ID for controlling communicats 
 const unsigned int brightnessID = 0x0470; // Can ID for brightness of instrument cluster
 const unsigned int mMotor_5_ID = 0x0480;  // Can ID for drivetrain used for DPF purge info and turning DPF LED on
 
+//Dimming curve for LED, based on PLA3 dimming curve. 
+const static uint8_t dimming_curve_input_point[6] = {0, 2, 100, 101, 125, 126};
+const static uint8_t dimming_curve_output_percent_0[6] = {2, 2, 100, 80, 80, 80};
+const static uint8_t dimming_curve_full_scale_percent = 80;
+
+static uint8_t getDimmingCurvePercent(uint8_t rawValue)
+{
+  const size_t count = sizeof(dimming_curve_input_point) / sizeof(dimming_curve_input_point[0]);
+
+  if (rawValue <= dimming_curve_input_point[0])
+  {
+    return dimming_curve_output_percent_0[0];
+  }
+
+  for (size_t i = 1; i < count; i++)
+  {
+    if (rawValue <= dimming_curve_input_point[i])
+    {
+      uint8_t x0 = dimming_curve_input_point[i - 1];
+      uint8_t y0 = dimming_curve_output_percent_0[i - 1];
+      uint8_t x1 = dimming_curve_input_point[i];
+      uint8_t y1 = dimming_curve_output_percent_0[i];
+
+      if (x1 == x0)
+      {
+        return y1;
+      }
+
+      uint16_t dx = x1 - x0;
+      uint16_t dy = (uint16_t)y1 - y0;
+      uint16_t delta = rawValue - x0;
+      return y0 + (uint8_t)((dy * delta + dx / 2) / dx);
+    }
+  }
+
+  return dimming_curve_output_percent_0[count - 1];
+}
+
+static int getDimmingBrightnessFromCan(uint8_t rawValue)
+{
+  uint8_t dimmingPercent = getDimmingCurvePercent(rawValue);
+  if (dimmingPercent > 100)
+  {
+    dimmingPercent = 100;
+  }
+
+  int maxBrightness = (255 * dimming_curve_full_scale_percent) / 100;
+  return map(dimmingPercent, 0, 100, 69, maxBrightness);
+}
+
 //==========================================================================================================================
 
 long unsigned int rxId;
@@ -196,7 +246,7 @@ void loop()
     if (manageLEDs && (rxId == brightnessID))
     {
       canBrightness = rxCanMsg[4];
-      brightness = map(canBrightness, 0x1B, 0x64, 69, 255);
+      brightness = getDimmingBrightnessFromCan(canBrightness);
       return;
     }
 
